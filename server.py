@@ -1,145 +1,181 @@
-import socket
 import json
 import logging
+import socket
+import sys
 from pathlib import Path
+
+HOST = "127.0.0.1"
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 
 logging.basicConfig(
     filename=Path(__file__).with_name("server.log"),
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-    encoding="utf-8"
+    encoding="utf-8",
 )
-
 logger = logging.getLogger("SERVER")
 
 USERS_DATA = {
-    "user1": {"name": "Алексей", "game": "Dota 2", "level": 42, "score": 15320, "playtime_hours": 210},
-    "user2": {"name": "Мария", "game": "Valorant", "level": 30, "score": 9870, "playtime_hours": 95},
-    "user3": {"name": "Игорь", "game": "CS2", "level": 55, "score": 21000, "playtime_hours": 340}
+    "user1": {
+        "name": "Алексей",
+        "game": "Dota 2",
+        "level": 42,
+        "score": 15320,
+        "playtime_hours": 210,
+    },
+    "user2": {
+        "name": "Мария",
+        "game": "Valorant",
+        "level": 30,
+        "score": 9870,
+        "playtime_hours": 95,
+    },
+    "user3": {
+        "name": "Игорь",
+        "game": "CS2",
+        "level": 55,
+        "score": 21000,
+        "playtime_hours": 340,
+    },
+}
+
+STATUS_MESSAGES = {
+    200: "OK",
+    400: "Bad Request",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    500: "Internal Server Error",
 }
 
 
-def make_response(code, message, data=None, error=None):
-    result = {
-        "status_code": code,
-        "message": message
-    }
-
-    if error is not None:
-        result["error"] = error
-    else:
-        result["data"] = data
-
-    return result
+def make_response(status_code, body):
+    """Возвращает код ответа и тело в формате JSON."""
+    return status_code, body
 
 
-def process_command(command):
+def process_request(raw_request):
+    """Обрабатывает текстовый TCP-запрос и возвращает код и JSON-тело."""
+    if not raw_request.strip():
+        return make_response(400, {"error": "Пустой запрос"})
 
-    if command == "GET users":
-        return make_response(200, "OK", data=USERS_DATA)
+    request_line, separator, body = raw_request.partition("\n")
+    request_line = request_line.strip()
+    body = body.strip()
 
-    elif command.startswith("GET users/"):
-        user_id = command.split("/", 1)[1]
+    if request_line == "TEST 500":
+        raise RuntimeError("Тестовая ошибка сервера")
 
-        if not user_id or "/" in user_id:
-            return make_response(400, "Bad Request",
-                                 error="Неверный формат GET запроса")
+    parts = request_line.split()
+    if len(parts) != 2:
+        return make_response(400, {"error": "Неверный формат запроса"})
 
-        if user_id not in USERS_DATA:
-            return make_response(404, "Not Found",
-                                 error="Пользователь не найден")
+    method, path = parts
 
-        return make_response(200, "OK",
-                             data=USERS_DATA[user_id])
+    if method not in ("GET", "POST"):
+        return make_response(405, {"error": "Метод не поддерживается"})
 
-    elif command.startswith("POST "):
-        request = command[5:]
+    if method == "GET":
+        if path == "/users":
+            return make_response(200, USERS_DATA)
 
-        path, separator, score = request.partition(":")
-        path = path.strip()
-        score = score.strip()
+        if path.startswith("/users/"):
+            user_id = path[len("/users/"):]
 
-        if path.startswith("/"):
-            path = path[1:]
+            if not user_id or "/" in user_id:
+                return make_response(404, {"error": "Маршрут не найден"})
 
-        parts = path.split("/")
+            if user_id not in USERS_DATA:
+                return make_response(404, {"error": "Пользователь не найден"})
 
-        if (not separator or len(parts) != 3
-                or parts[0] != "users"
-                or not parts[1]
-                or parts[2] != "score"):
-            return make_response(400, "Bad Request",
-                                 error="Неверный формат POST запроса")
+            return make_response(200, USERS_DATA[user_id])
 
-        user_id = parts[1]
+        return make_response(404, {"error": "Маршрут не найден"})
 
-        if not score.isascii() or not score.isdigit():
-            return make_response(400, "Bad Request",
-                                 error="Поле score должно содержать только цифры")
+    route_parts = path.strip("/").split("/")
+    if (
+        len(route_parts) != 3
+        or route_parts[0] != "users"
+        or not route_parts[1]
+        or route_parts[2] != "score"
+    ):
+        return make_response(404, {"error": "Маршрут не найден"})
 
-        if user_id not in USERS_DATA:
-            return make_response(404, "Not Found",
-                                 error="Пользователь не найден")
+    user_id = route_parts[1]
+    if user_id not in USERS_DATA:
+        return make_response(404, {"error": "Пользователь не найден"})
 
-        try:
-            points = int(score)
-        except ValueError:
-            return make_response(400, "Bad Request",
-                                 error="Некорректное значение score")
+    if not body:
+        return make_response(400, {"error": "Тело POST-запроса отсутствует"})
 
-        USERS_DATA[user_id]["score"] += points
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return make_response(400, {"error": "Некорректный JSON"})
 
-        return make_response(200, "OK",
-                             data=USERS_DATA[user_id])
+    if not isinstance(data, dict):
+        return make_response(400, {"error": "Поле score должно быть числом"})
 
-    elif command.split(" ")[0] in ("PUT", "DELETE", "PATCH"):
-        return make_response(405, "Method Not Allowed",
-                             error="Метод не поддерживается")
+    score = data.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return make_response(400, {"error": "Поле score должно быть числом"})
 
-    else:
-        return make_response(400, "Bad Request",
-                             error="Неизвестная или некорректная команда")
+    USERS_DATA[user_id]["score"] += score
+    return make_response(200, USERS_DATA[user_id])
 
 
-with socket.socket() as server:
-    server.bind(("127.0.0.1", 8080))
-    server.listen()
-    logger.info("Сервер запущен")
-    print("Сервер запущен")
+def send_response(connection, status_code, body):
+    status_message = STATUS_MESSAGES.get(status_code, "Internal Server Error")
+    response = (
+        f"{status_code} {status_message}\n"
+        f"{json.dumps(body, ensure_ascii=False)}\n"
+    )
+    connection.sendall(response.encode("utf-8"))
 
-    while True:
-        connection, address = server.accept()
 
-        logger.info("Клиент %s:%s подключился", address[0], address[1])
+def run_server():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind((HOST, PORT))
+        server.listen()
 
-        with connection:
-            try:
-                command = connection.makefile(
-                    mode="r",
-                    encoding="utf-8"
-                ).read().strip()
+        logger.info("Сервер запущен на %s:%s", HOST, PORT)
+        print(f"Сервер запущен: {HOST}:{PORT}")
 
-                logger.info("Клиент %s отправил команду: %s", address[0], command)
+        while True:
+            connection, address = server.accept()
+            logger.info("Клиент %s:%s подключился", address[0], address[1])
 
-                if command == "TEST 500":
-                    raise RuntimeError("Тестовая ошибка сервера")
+            with connection:
+                try:
+                    with connection.makefile("r", encoding="utf-8") as request_file:
+                        raw_request = request_file.read()
 
-                result = process_command(command)
+                    logger.info(
+                        "Клиент %s:%s отправил запрос: %s",
+                        address[0],
+                        address[1],
+                        raw_request.strip().replace("\n", " | "),
+                    )
 
-            except (ConnectionResetError, ConnectionAbortedError) as error:
-                logger.warning("Клиент оборвал соединение: %s", error)
-                continue
+                    status_code, response_body = process_request(raw_request)
 
-            except Exception as error:
-                logger.exception("Ошибка сервера: %s", error)
-                result = make_response(
-                    500,
-                    "Internal Server Error",
-                    error="Внутренняя ошибка сервера"
-                )
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as error:
+                    logger.warning("Клиент оборвал соединение: %s", error)
+                    continue
 
-            response = json.dumps(result, ensure_ascii=False) + "\n"
-            try:
-                connection.sendall(response.encode("utf-8"))
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as error:
-                logger.warning("Не удалось отправить ответ клиенту: %s", error)
+                except Exception:
+                    logger.exception("Внутренняя ошибка при обработке запроса")
+                    status_code, response_body = make_response(
+                        500,
+                        {"error": "Внутренняя ошибка сервера"},
+                    )
+
+                try:
+                    send_response(connection, status_code, response_body)
+                    logger.info("Отправлен ответ: %s %s", status_code, STATUS_MESSAGES[status_code])
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as error:
+                    logger.warning("Не удалось отправить ответ клиенту: %s", error)
+
+
+if __name__ == "__main__":
+    run_server()
