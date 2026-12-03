@@ -18,7 +18,6 @@ logger = logging.getLogger("CLIENT")
 
 
 def send_request(request):
-    """Отправляет запрос и возвращает код ответа и разобранное JSON-тело."""
     logger.info("Отправка запроса: %s", request.replace("\n", " | "))
 
     with socket.create_connection((HOST, PORT), timeout=5) as client:
@@ -50,7 +49,6 @@ def send_request(request):
 
 
 def run_check(name, request, expected_status, validator=None):
-    """Выполняет тест и проверяет код и, при необходимости, тело ответа."""
     print(f"\n{name}")
     try:
         status_code, body = send_request(request)
@@ -74,7 +72,6 @@ def run_check(name, request, expected_status, validator=None):
 
 
 def reset_connection():
-    """Принудительно сбрасывает TCP-соединение для проверки устойчивости сервера."""
     print("\nПроверка принудительного обрыва TCP-соединения")
     try:
         with socket.create_connection((HOST, PORT), timeout=5) as client:
