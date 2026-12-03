@@ -49,12 +49,10 @@ STATUS_MESSAGES = {
 
 
 def make_response(status_code, body):
-    """Возвращает код ответа и тело в формате JSON."""
     return status_code, body
 
 
 def process_request(raw_request):
-    """Обрабатывает текстовый TCP-запрос и возвращает код и JSON-тело."""
     if not raw_request.strip():
         return make_response(400, {"error": "Пустой запрос"})
 
